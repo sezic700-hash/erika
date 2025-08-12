@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Эрика — голосовой ассистент</title>
+  <style>
+    :root{--bg:#0b0f14;--card:#111723;--text:#e6f1ff;--muted:#8aa0b5;--accent:#5cc8ff;--ok:#00c853;--warn:#ffb300;--err:#ff5252;}
+    *{box-sizing:border-box} body{margin:0;background:linear-gradient(180deg,#0b0f14,#0a0d12);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,'Helvetica Neue',Arial;}
+    .wrap{max-width:900px;margin:0 auto;padding:24px}
+    header{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+    .dot{width:12px;height:12px;border-radius:50%;background:var(--warn);box-shadow:0 0 16px var(--warn);transition:all .25s}
+    .dot.on{background:var(--ok);box-shadow:0 0 16px var(--ok)}
+    .dot.err{background:var(--err);box-shadow:0 0 16px var(--err)}
+    h1{font-size:22px;margin:0}
+    .card{background:var(--card);border:1px solid #1b2533;border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 4px 20px rgba(0,0,0,.25)}
+    label{display:block;font-size:14px;color:var(--muted);margin:8px 0 6px}
+    input[type=text],input[type=password],select,textarea{width:100%;padding:10px 12px;border-radius:12px;border:1px solid #2a3647;background:#0e141d;color:var(--text);outline:none}
+    textarea{min-height:90px}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .btn{appearance:none;border:0;border-radius:12px;padding:12px 14px;background:var(--accent);color:#001625;font-weight:700;cursor:pointer}
+    .btn.ghost{background:#182334;color:var(--text);border:1px solid #253349}
+    .log{height:200px;overflow:auto;background:#0b121b;border:1px solid #1c2736;border-radius:12px;padding:10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;white-space:pre-wrap}
+    .inline{display:flex;gap:8px;align-items:center}
+    .pill{padding:4px 8px;border-radius:999px;background:#132033;color:var(--muted);font-size:12px}
+    .hint{font-size:12px;color:var(--muted)}
+    .status{font-size:13px;color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div id="statusDot" class="dot" title="микрофон"></div>
+      <h1>Эрика — голосовой ассистент (Google TTS + Wake Word)</h1>
+    </header>
+
+    <div class="card">
+      <div class="row">
+        <div>
+          <label>OpenAI API Key</label>
+          <div class="inline">
+            <input id="apiKey" type="password" placeholder="sk-...">
+            <button id="clearKey" class="btn ghost" type="button" title="Удалить сохранённый ключ">Очистить</button>
+          </div>
+          <label>Модель</label>
+          <select id="model">
+            <option value="gpt-4o-mini">gpt-4o-mini (рекомендуется)</option>
+            <option value="gpt-4o">gpt-4o</option>
+            <option value="gpt-3.5-turbo">gpt-3.5-turbo</option>
+          </select>
+        </div>
+        <div>
+          <label>Горячая фраза (wake word)</label>
+          <input id="wake" type="text" value="привет эрика">
+          <div class="inline" style="margin-top:10px">
+            <button id="startBtn" class="btn">Старт (слушать)</button>
+            <button id="stopBtn" class="btn ghost">Стоп</button>
+            <span id="sttStatus" class="status">ожидание…</span>
+          </div>
+        </div>
+      </div>
+      <label>Персональность Эрики</label>
+      <textarea id="persona">Ты — Эрика: дружелюбная и умная собеседница с живой эмоциональной речью и чувством юмора. Говори естественно и кратко, по делу. Свободно переключайся между русским, украинским, немецким и английским; отвечай на языке пользователя. В обучении мягко исправляй ошибки и давай короткое объяснение с примером. ВСЕГДА возвращай ответ в JSON: {"lang":"ru-RU|uk-UA|de-DE|en-US","text":"Текст ответа здесь"} без дополнительных слов.</textarea>
+      <div class="hint">Ключ сохраняется на этом устройстве (localStorage). На чужих устройствах не сохраняйте ключ.</div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <div>
+          <label>Голос для RU</label>
+          <select id="voice_ru"></select>
+          <label>Голос для UK</label>
+          <select id="voice_uk"></select>
+        </div>
+        <div>
+          <label>Голос для DE</label>
+          <select id="voice_de"></select>
+          <label>Голос для EN</label>
+          <select id="voice_en"></select>
+        </div>
+      </div>
+      <div class="hint">На Android в настройках установите Speech Services by Google и языковые пакеты (RU/DE/EN/UK), затем перезагрузите эту страницу.</div>
+    </div>
+
+    <div class="card">
+      <div class="inline">
+        <span class="pill">Wake word: <b id="wakeShow">привет эрика</b></span>
+        <span class="pill">Режим: <b id="modeShow">ожидание</b></span>
+      </div>
+      <label>Журнал</label>
+      <div id="log" class="log"></div>
+    </div>
+  </div>
+
+<script>
+  const logEl = document.getElementById('log');
+  function log(msg){ logEl.textContent += msg + "\n"; logEl.scrollTop = logEl.scrollHeight; }
+
+  const statusDot = document.getElementById('statusDot');
+  const sttStatus = document.getElementById('sttStatus');
+  const wakeInput = document.getElementById('wake');
+  const wakeShow = document.getElementById('wakeShow');
+  const modeShow = document.getElementById('modeShow');
+  const modelSel = document.getElementById('model');
+  const personaEl = document.getElementById('persona');
+  const apiKeyEl = document.getElementById('apiKey');
+  const clearKeyBtn = document.getElementById('clearKey');
+
+  // Сохраняем ключ локально
+  const LS_KEY = 'erika_openai_key';
+  const savedKey = localStorage.getItem(LS_KEY);
+  if(savedKey){ apiKeyEl.value = savedKey; }
+  apiKeyEl.addEventListener('input', ()=> localStorage.setItem(LS_KEY, apiKeyEl.value.trim()));
+  clearKeyBtn.addEventListener('click', ()=>{ localStorage.removeItem(LS_KEY); apiKeyEl.value=''; log('Сохранённый ключ удалён.'); });
+
+  let voices = [];
+  let voiceMap = { "ru-RU": null, "uk-UA": null, "de-DE": null, "en-US": null };
+  const voiceSelects = {
+    "ru-RU": document.getElementById('voice_ru'),
+    "uk-UA": document.getElementById('voice_uk'),
+    "de-DE": document.getElementById('voice_de'),
+    "en-US": document.getElementById('voice_en')
+  };
+
+  function populateVoices(){
+    voices = speechSynthesis.getVoices();
+    ["ru-RU","uk-UA","de-DE","en-US"].forEach(lang => {
+      const sel = voiceSelects[lang];
+      sel.innerHTML = "";
+      const opts = voices.filter(v => (v.lang || "").startsWith(lang));
+      opts.forEach(v=>{
+        const o = document.createElement('option');
+        o.value = v.name; o.textContent = `${v.name} (${v.lang})`;
+        sel.appendChild(o);
+      });
+      if(opts[0]) { sel.value = opts[0].name; voiceMap[lang] = opts[0].name; }
+    });
+    log("Доступные голоса загружены: " + voices.length);
+  }
+  speechSynthesis.onvoiceschanged = populateVoices;
+  populateVoices();
+
+  ["voice_ru","voice_uk","voice_de","voice_en"].forEach((id,idx)=>{
+    document.getElementById(id).addEventListener('change', e=>{
+      const mapKeys=["ru-RU","uk-UA","de-DE","en-US"];
+      voiceMap[mapKeys[idx]] = e.target.value;
+    });
+  });
+
+  // Wake word + continuous STT
+  let recognizer = null, active = false, restarting = false;
+
+  function createRecognizer(){
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if(!SR){ alert("Откройте в Google Chrome на Android."); return null; }
+    const r = new SR();
+    r.lang = 'ru-RU';
+    r.interimResults = true;
+    r.continuous = true;
+    r.maxAlternatives = 1;
+    r.onstart = ()=>{ statusDot.classList.add('on'); sttStatus.textContent="слушаю…"; log("Распознавание запущено"); };
+    r.onerror = (e)=>{ statusDot.classList.add('err'); sttStatus.textContent="ошибка STT: "+e.error; log("STT error: "+e.error); };
+    r.onend = ()=>{ statusDot.classList.remove('on'); if(!restarting){ sttStatus.textContent="остановлено"; log("Распознавание остановлено"); } if(restarting){ restarting=false; setTimeout(()=>{ try{ r.start(); }catch{} }, 350);} };
+    let buffer = "";
+    r.onresult = (ev)=>{
+      let finalText = "";
+      for(let i=ev.resultIndex;i<ev.results.length;i++){
+        const res = ev.results[i];
+        if(res.isFinal) finalText += res[0].transcript + " ";
+        else buffer = res[0].transcript;
+      }
+      const transcript = (finalText || buffer || "").toLowerCase().trim();
+      if(!transcript) return;
+      const wake = wakeInput.value.toLowerCase().trim();
+      wakeShow.textContent = wake;
+      if(!active && transcript.includes(wake)){
+        active = true; modeShow.textContent = "активна: слушаю запрос"; log('Wake word: "'+wake+'"');
+        speakLocal("ru-RU","Слушаю."); buffer = ""; return;
+      }
+      if(active && ev.results[ev.results.length-1].isFinal){
+        const userText = transcript.replace(wake,"").trim();
+        active = false; modeShow.textContent = "обработка…";
+        log("Пользователь: " + userText);
+        askErika(userText);
+      }
+    };
+    return r;
+  }
+
+  async function speakLocal(lang, text){
+    return new Promise((resolve,reject)=>{
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = lang;
+      const preferred = voiceMap[lang];
+      if(preferred){
+        const v = voices.find(v=>v.name===preferred);
+        if(v) u.voice = v;
+      }
+      u.onend = resolve; u.onerror = reject;
+      speechSynthesis.speak(u);
+    });
+  }
+
+  async function askErika(userText){
+    const key = apiKeyEl.value.trim();
+    if(!key){ log("❗ Укажите OpenAI API Key"); await speakLocal("ru-RU","Нужен ключ доступа OpenAI."); modeShow.textContent="ожидание"; return; }
+    const system = personaEl.value.trim();
+    const model = modelSel.value;
+    try{
+      const body = { model, temperature: 0.7, messages: [
+        {role:"system", content: system},
+        {role:"user", content: userText}
+      ]};
+      const resp = await fetch("https://api.openai.com/v1/chat/completions",{
+        method:"POST",
+        headers:{ "Content-Type":"application/json", "Authorization":"Bearer "+key },
+        body: JSON.stringify(body)
+      });
+      if(!resp.ok){ const txt = await resp.text(); throw new Error("OpenAI error: "+txt); }
+      const data = await resp.json();
+      const raw = data.choices?.[0]?.message?.content || "";
+      log("Эрика (raw): " + raw);
+      let parsed = null; try{ parsed = JSON.parse(raw); }catch{}
+      let lang = "ru-RU", answer = raw;
+      if(parsed && parsed.lang && parsed.text){ lang = parsed.lang; answer = parsed.text; }
+      modeShow.textContent = "говорю…";
+      await speakLocal(lang, answer);
+      modeShow.textContent = "ожидание";
+    }catch(err){
+      log("Ошибка: " + err.message);
+      statusDot.classList.add('err');
+      await speakLocal("ru-RU","Произошла ошибка при обращении к серверу.");
+      modeShow.textContent = "ожидание";
+    }
+  }
+
+  document.getElementById('startBtn').onclick = ()=>{
+    if(recognizer) try{ recognizer.stop(); }catch{}
+    recognizer = createRecognizer();
+    if(recognizer){ restarting=true; recognizer.start(); }
+  };
+  document.getElementById('stopBtn').onclick = ()=>{
+    restarting=false;
+    if(recognizer) try{ recognizer.stop(); }catch{}
+  };
+</script>
+</body>
+</html>
